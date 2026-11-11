@@ -166,8 +166,8 @@ and for safety holes), or comment wherever you found this. The repo is public un
 ## License
 
 Copyright (c) 2026 Manoj Kothapalli. All rights reserved. Veridian is a product, not open
-source. Source is visible for review and feedback only; no license to use, copy, modify or
-distribute is granted. See [LICENSE.md](LICENSE.md).
+source. You may clone it and run it on your own computer to evaluate it and send feedback;
+no other license to use, copy, modify or distribute is granted. See [LICENSE.md](LICENSE.md).
 
 ## Layout
 
