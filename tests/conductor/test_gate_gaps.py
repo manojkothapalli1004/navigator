@@ -187,7 +187,7 @@ def test_egress_reason_only_runs_after_existing_rules(monkeypatch):
     assert _bash_reason("pip install x") == "installs code from outside"
     assert _bash_reason("gh repo create x") == "gh repo create makes a new repository (public unless told otherwise)"
     calls = []
-    monkeypatch.setattr(gate, "_egress_reason", lambda command, tokens, ends: calls.append(command))
+    monkeypatch.setattr(gate, "_egress_reason", lambda command, *rest: calls.append(command))
     for cmd in ["git merge x", "pip install x", "gh repo create x", "launchctl kickstart x", "cat trader/x",
                 "curl -X PUT " + DOC + " -d x", "curl -X DELETE https://api.github.com/repos/o/r"]:
         assert _bash_reason(cmd), cmd
@@ -264,7 +264,7 @@ def test_replay_real_helper_commands(monkeypatch):
     if not cmds:
         pytest.skip("no helper command corpus on this machine")
     with monkeypatch.context() as m:  # the gate exactly as it was before the new rules
-        m.setattr(gate, "_egress_reason", lambda command, tokens, ends: None)
+        m.setattr(gate, "_egress_reason", lambda *a: None)
         before = [_bash_reason(c) for c in cmds]
     after = [_bash_reason(c) for c in cmds]  # never raises on any recorded command (the one assertion)
     assert all(r is None or isinstance(r, str) for r in after)
