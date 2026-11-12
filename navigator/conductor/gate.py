@@ -390,7 +390,7 @@ _STDIN_READERS = _SHELLS | _INTERPS | {"source", "."}  # … /dev/stdin as their
 _WRAPPERS = {"sudo", "env", "command", "exec", "nohup", "time", "nice", "timeout", "xargs", "caffeinate",
              "stdbuf"}
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-_NUMBER = re.compile(r"^[0-9.]+[smhd]?$")  # timeout 5, nice -n 10
+_NUMBER = re.compile(r"^[0-9]+(\.[0-9]+)?[smhd]?$")  # timeout 5, timeout 1.5m, nice -n 10
 _C_FLAG = re.compile(r"^-[A-Za-z]*c")  # -c -lc -ec: the script is the next argument
 # pure network or data-copy programs that never appear in this repo's dev/test/build commands
 # (0 corpus hits): any token stops, like the rules above (timeout 5 nc would pass a piece-first check)
