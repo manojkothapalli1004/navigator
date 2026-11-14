@@ -728,3 +728,110 @@ def test_cli_verify_stubbed(env, capsys):
 
 def test_parse_reset_invalid_time_returns_none():
     assert credits._parse_reset("limit hit, resets 25:99pm", 1_700_000_000.0) is None
+
+
+# force: open the window now by hand (caps/floor/expiry still apply)
+def test_force_opens_window_and_routes_credits(env):
+    ok, msg = credits.force(3, now=NOW)
+    assert ok and KEY not in msg and "until" in msg
+    assert credits.state(now=NOW)["until"] == NOW + 3 * 3600
+    rt = credits.route(NOW)
+    assert rt.env.get("ANTHROPIC_API_KEY") == KEY and not rt.denied
+
+
+def test_force_clamps_hours(env):
+    assert credits.force(500, now=NOW)[0]
+    assert credits.state(now=NOW)["until"] == NOW + 48 * 3600
+    assert credits.force(0.01, now=NOW)[0]
+    assert credits.state(now=NOW)["until"] == NOW + 3600
+
+
+@pytest.mark.parametrize("arg", ["0", "off"])
+def test_force_off_closes(env, arg, capsys):
+    credits.force(5, now=NOW)
+    assert credits.main(["force", arg]) == 0
+    assert credits.state(now=time.time())["until"] <= time.time()
+    assert not credits.route(time.time() + 5).env
+
+
+def test_force_refuses_unverified_expired_exhausted_disabled(env, monkeypatch):
+    put(env, verified=False)
+    ok, msg = credits.force(2, now=NOW)
+    assert not ok and "unverified" in msg and credits.state(now=NOW)["until"] == 0
+    put(env, verified=True, exhausted=True)
+    ok, msg = credits.force(2, now=NOW)
+    assert not ok and "exhausted" in msg
+    put(env, exhausted=False)
+    late = dt.datetime(2026, 11, 18, 9, 0).timestamp()
+    ok, msg = credits.force(2, now=late)
+    assert not ok and "expired" in msg
+    monkeypatch.setenv("CREDITS_FALLBACK", "0")
+    ok, msg = credits.force(2, now=NOW)
+    assert not ok and "disabled" in msg
+    assert credits.state(now=NOW)["until"] == 0
+
+
+def test_force_caps_still_apply(env):
+    put(env, spent_today=15.0)
+    ok, msg = credits.force(2, now=NOW)
+    assert not ok and "daily cap" in msg
+    put(env, spent_today=0.0, est_balance=5.2)
+    ok, msg = credits.force(2, now=NOW)
+    assert not ok and "floor" in msg
+    put(env, est_balance=83.58)
+    assert credits.force(2, now=NOW)[0]
+    put(env, spent_today=15.0)  # forced window open, then cap hit: route still denies
+    assert credits.route(NOW).denied
+
+
+def test_force_cli_bad_args(env, capsys):
+    assert credits.main(["force"]) == 2
+    assert credits.main(["force", "abc"]) == 2
+
+
+# a forced window skips the subscription probe until forced_until passes
+def test_forced_window_survives_subscription_answering(env, monkeypatch):
+    monkeypatch.setattr(credits, "_probe_runner", lambda timeout_s=60: ("ok", "ok"))
+    assert credits.force(3, now=NOW)[0]
+    rt = credits.route(NOW + 120)
+    assert rt.env.get("ANTHROPIC_API_KEY") == KEY
+    credits.release(rt.reservation)
+    assert credits.state(now=NOW + 120)["until"] == NOW + 3 * 3600
+
+
+def test_unforced_window_still_closes(env, monkeypatch):
+    monkeypatch.setattr(credits, "_probe_runner", lambda timeout_s=60: ("ok", "ok"))
+    put(env, until=NOW + 3600)
+    assert credits.route(NOW).env == {}
+    assert credits.state(now=NOW)["until"] == 0
+
+
+def test_forced_caps_still_deny(env, monkeypatch):
+    monkeypatch.setattr(credits, "_probe_runner", lambda timeout_s=60: ("ok", "ok"))
+    credits.force(3, now=NOW)
+    put(env, spent_today=15.0)
+    assert credits.route(NOW + 1).denied
+    put(env, spent_today=0.0, est_balance=5.2)
+    assert credits.route(NOW + 2).denied
+
+
+def test_force_off_clears_forced(env):
+    credits.force(3, now=NOW)
+    assert credits.state(now=NOW)["forced_until"] == NOW + 3 * 3600
+    credits.force(0, now=NOW + 5)
+    s = credits.state(now=NOW + 5)
+    assert s["forced_until"] == 0 and s["until"] <= NOW + 5
+
+
+def test_forced_until_passing_resumes_probe(env, monkeypatch):
+    monkeypatch.setattr(credits, "_probe_runner", lambda timeout_s=60: ("ok", "ok"))
+    credits.force(1, now=NOW)
+    put(env, until=NOW + 7200)                       # window outlives the force
+    assert credits.route(NOW + 3601).env == {}       # forced_until passed: probe runs, window closes
+    assert credits.state(now=NOW + 3601)["until"] == 0
+
+
+def test_status_shows_forced_until(env, capsys):
+    credits.force(2, now=time.time())
+    credits.main(["status"])
+    assert "forced until " in capsys.readouterr().out
