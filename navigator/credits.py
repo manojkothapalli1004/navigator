@@ -749,6 +749,31 @@ def _live_verify(key: str) -> dict:  # pragma: no cover - live, operator-run onl
     return out
 
 
+def force(hours: float, now: float | None = None, path: str | None = None) -> tuple[bool, str]:
+    """Operator opens the credits window now for `hours` (clamped 1-48); 0 closes it. Sets the same `until`
+    on_limit sets, under the flock. Verified, expiry, cap, floor and CREDITS_FALLBACK all still apply."""
+    now = time.time() if now is None else now
+    if hours <= 0:
+        with _locked(path, now) as s:
+            s["until"] = now
+        _event("window_closed", reason="forced off")
+        return True, "credits window closed"
+    if not enabled():
+        return False, "refused: credits disabled (CREDITS_FALLBACK=0)"
+    hours = min(max(float(hours), 1.0), 48.0)
+    with _locked(path, now) as s:
+        if not s.get("verified"):
+            return False, "refused: credits unverified (run `verify`)"
+        why = _guard(s, now)
+        if why in ("credits exhausted", "expired", "daily cap", "floor"):
+            return False, f"refused: {why}"
+        s["until"] = now + hours * 3600
+        s["switched_at"] = now
+        until = s["until"]
+    _event("forced", until=until, hours=hours)
+    return True, f"credits window open until {_hhmm(until)} ({dt.datetime.fromtimestamp(until):%Y-%m-%d %H:%M})"
+
+
 def main(argv: list[str] | None = None, query=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     cmd = argv[0] if argv else "status"
@@ -791,6 +816,18 @@ def main(argv: list[str] | None = None, query=None) -> int:
             print(line)
         print(f"({len(lines)} events in {events_path()})")
         return 0
+    if cmd == "force":
+        if len(argv) != 2:
+            print("usage: force <hours 1-48>|0|off")
+            return 2
+        try:
+            h = 0.0 if argv[1].lower() == "off" else float(argv[1])
+        except ValueError:
+            print("usage: force <hours 1-48>|0|off")
+            return 2
+        ok, msg = force(h, now)
+        print(msg)
+        return 0 if ok else 1
     if cmd == "verify":
         key = load_key()
         if not key:
@@ -809,7 +846,7 @@ def main(argv: list[str] | None = None, query=None) -> int:
         print(f"verified={ok} api_key_source={res.get('api_key_source')} "
               f"cost={res.get('total_cost_usd')}")
         return 0 if ok else 1
-    print("usage: python -m navigator.credits status|set-balance X|reset-exhausted|verify|events [N]")
+    print("usage: python -m navigator.credits status|set-balance X|reset-exhausted|force H|verify|events [N]")
     return 2
 
 

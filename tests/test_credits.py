@@ -728,3 +728,62 @@ def test_cli_verify_stubbed(env, capsys):
 
 def test_parse_reset_invalid_time_returns_none():
     assert credits._parse_reset("limit hit, resets 25:99pm", 1_700_000_000.0) is None
+
+
+# force: open the window now by hand (caps/floor/expiry still apply)
+def test_force_opens_window_and_routes_credits(env):
+    ok, msg = credits.force(3, now=NOW)
+    assert ok and KEY not in msg and "until" in msg
+    assert credits.state(now=NOW)["until"] == NOW + 3 * 3600
+    rt = credits.route(NOW)
+    assert rt.env.get("ANTHROPIC_API_KEY") == KEY and not rt.denied
+
+
+def test_force_clamps_hours(env):
+    assert credits.force(500, now=NOW)[0]
+    assert credits.state(now=NOW)["until"] == NOW + 48 * 3600
+    assert credits.force(0.01, now=NOW)[0]
+    assert credits.state(now=NOW)["until"] == NOW + 3600
+
+
+@pytest.mark.parametrize("arg", ["0", "off"])
+def test_force_off_closes(env, arg, capsys):
+    credits.force(5, now=NOW)
+    assert credits.main(["force", arg]) == 0
+    assert credits.state(now=time.time())["until"] <= time.time()
+    assert not credits.route(time.time() + 5).env
+
+
+def test_force_refuses_unverified_expired_exhausted_disabled(env, monkeypatch):
+    put(env, verified=False)
+    ok, msg = credits.force(2, now=NOW)
+    assert not ok and "unverified" in msg and credits.state(now=NOW)["until"] == 0
+    put(env, verified=True, exhausted=True)
+    ok, msg = credits.force(2, now=NOW)
+    assert not ok and "exhausted" in msg
+    put(env, exhausted=False)
+    late = dt.datetime(2026, 11, 18, 9, 0).timestamp()
+    ok, msg = credits.force(2, now=late)
+    assert not ok and "expired" in msg
+    monkeypatch.setenv("CREDITS_FALLBACK", "0")
+    ok, msg = credits.force(2, now=NOW)
+    assert not ok and "disabled" in msg
+    assert credits.state(now=NOW)["until"] == 0
+
+
+def test_force_caps_still_apply(env):
+    put(env, spent_today=15.0)
+    ok, msg = credits.force(2, now=NOW)
+    assert not ok and "daily cap" in msg
+    put(env, spent_today=0.0, est_balance=5.2)
+    ok, msg = credits.force(2, now=NOW)
+    assert not ok and "floor" in msg
+    put(env, est_balance=83.58)
+    assert credits.force(2, now=NOW)[0]
+    put(env, spent_today=15.0)  # forced window open, then cap hit: route still denies
+    assert credits.route(NOW).denied
+
+
+def test_force_cli_bad_args(env, capsys):
+    assert credits.main(["force"]) == 2
+    assert credits.main(["force", "abc"]) == 2
