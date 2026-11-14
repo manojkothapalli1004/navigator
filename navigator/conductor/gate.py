@@ -26,6 +26,7 @@ GIT_GATED = {"merge", "push", "pull", "rebase", "cherry-pick", "revert", "am", "
              "filter-repo", "update-ref", "replace"}
 LAUNCHCTL_GATED = {"load", "unload", "bootstrap", "bootout", "remove", "enable", "disable",
                    "kickstart", "kill", "submit"}
+CREDITS_CLI_WRITES = {"set-balance", "force", "reset-exhausted"}  # status/events/verify stay open
 NAVIGATOR_GATED = {"merge", "reject", "audited", "approve", "decline", "abandon"}
 # any of these in a Bash command means it may write a protected file (reads get stopped too:
 # the Read tool is the way to read them)
@@ -368,6 +369,10 @@ def _bash_reason(command: str) -> str | None:
             return "starts another Claude, which runs outside this conversation's approval gate"
         if prog == "gh":
             return "gh talks to GitHub (git stays local)"
+        if prog == "navigator.credits" and i and tokens[i - 1] == "-m":
+            for sub in tokens[i + 1:min(i + 4, ends[i])]:  # a few tokens: options may come first
+                if sub in CREDITS_CLI_WRITES:
+                    return f"navigator.credits {sub} writes the credits state"
         if prog == "navigator" and nxt in NAVIGATOR_GATED:
             return f"navigator {nxt} decides a run"
         if prog == "navigator" and nxt == "settings" and tokens[i + 2:i + 3] in (["set"], ["unset"]):
