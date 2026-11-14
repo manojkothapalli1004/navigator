@@ -787,3 +787,51 @@ def test_force_caps_still_apply(env):
 def test_force_cli_bad_args(env, capsys):
     assert credits.main(["force"]) == 2
     assert credits.main(["force", "abc"]) == 2
+
+
+# a forced window skips the subscription probe until forced_until passes
+def test_forced_window_survives_subscription_answering(env, monkeypatch):
+    monkeypatch.setattr(credits, "_probe_runner", lambda timeout_s=60: ("ok", "ok"))
+    assert credits.force(3, now=NOW)[0]
+    rt = credits.route(NOW + 120)
+    assert rt.env.get("ANTHROPIC_API_KEY") == KEY
+    credits.release(rt.reservation)
+    assert credits.state(now=NOW + 120)["until"] == NOW + 3 * 3600
+
+
+def test_unforced_window_still_closes(env, monkeypatch):
+    monkeypatch.setattr(credits, "_probe_runner", lambda timeout_s=60: ("ok", "ok"))
+    put(env, until=NOW + 3600)
+    assert credits.route(NOW).env == {}
+    assert credits.state(now=NOW)["until"] == 0
+
+
+def test_forced_caps_still_deny(env, monkeypatch):
+    monkeypatch.setattr(credits, "_probe_runner", lambda timeout_s=60: ("ok", "ok"))
+    credits.force(3, now=NOW)
+    put(env, spent_today=15.0)
+    assert credits.route(NOW + 1).denied
+    put(env, spent_today=0.0, est_balance=5.2)
+    assert credits.route(NOW + 2).denied
+
+
+def test_force_off_clears_forced(env):
+    credits.force(3, now=NOW)
+    assert credits.state(now=NOW)["forced_until"] == NOW + 3 * 3600
+    credits.force(0, now=NOW + 5)
+    s = credits.state(now=NOW + 5)
+    assert s["forced_until"] == 0 and s["until"] <= NOW + 5
+
+
+def test_forced_until_passing_resumes_probe(env, monkeypatch):
+    monkeypatch.setattr(credits, "_probe_runner", lambda timeout_s=60: ("ok", "ok"))
+    credits.force(1, now=NOW)
+    put(env, until=NOW + 7200)                       # window outlives the force
+    assert credits.route(NOW + 3601).env == {}       # forced_until passed: probe runs, window closes
+    assert credits.state(now=NOW + 3601)["until"] == 0
+
+
+def test_status_shows_forced_until(env, capsys):
+    credits.force(2, now=time.time())
+    credits.main(["status"])
+    assert "forced until " in capsys.readouterr().out

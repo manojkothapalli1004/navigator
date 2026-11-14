@@ -253,7 +253,7 @@ def _defaults(now: float) -> dict:
     return {"until": 0, "day": _today(now), "spent_today": 0.0,
             "est_balance": start_balance(), "exhausted": False, "switched_at": 0,
             "reserved": [], "verified": False, "verified_date": "", "notice_key": "",
-            "probe_at": 0, "probe_result": "", "probe_notices": {}}
+            "probe_at": 0, "probe_result": "", "probe_notices": {}, "forced_until": 0}
 
 
 @contextlib.contextmanager
@@ -524,7 +524,9 @@ def route(now: float | None = None, path: str | None = None) -> Route:
     # the window is open: keep checking (one probe a minute at most, and only when a call could actually run on
     # the key) that the subscription is still out, so a window opened by mistake, or a subscription that recovered
     # early, never spends credits. Async callers use route_async(): the probe blocks for seconds.
-    if _guard(s, now) is None:
+    # a forced window (operator ran `force <hours>`) skips the probe until forced_until passes
+    forced = float(s.get("forced_until") or 0) > now
+    if not forced and _guard(s, now) is None:
         res = _confirm(now, path)
         if res == "ok":
             with _locked(path, now) as s:
@@ -756,6 +758,7 @@ def force(hours: float, now: float | None = None, path: str | None = None) -> tu
     if hours <= 0:
         with _locked(path, now) as s:
             s["until"] = now
+            s["forced_until"] = 0
         _event("window_closed", reason="forced off")
         return True, "credits window closed"
     if not enabled():
@@ -768,6 +771,7 @@ def force(hours: float, now: float | None = None, path: str | None = None) -> tu
         if why in ("credits exhausted", "expired", "daily cap", "floor"):
             return False, f"refused: {why}"
         s["until"] = now + hours * 3600
+        s["forced_until"] = s["until"]
         s["switched_at"] = now
         until = s["until"]
     _event("forced", until=until, hours=hours)
@@ -786,7 +790,8 @@ def main(argv: list[str] | None = None, query=None) -> int:
               f"exhausted={s['exhausted']} verified={s['verified']} "
               f"enabled={enabled()} expires={effective_expiry()} "
               f"held={held:.2f} reservations={len(s['reserved'])} call_max={call_max():g} "
-              f"probe={s.get('probe_result') or '-'} probe_at={s.get('probe_at') or 0}")
+              f"probe={s.get('probe_result') or '-'} probe_at={s.get('probe_at') or 0}"
+              + (f" forced until {_hhmm(s['forced_until'])}" if float(s.get("forced_until") or 0) > now else ""))
         return 0
     if cmd == "set-balance" and len(argv) == 2:
         try:
